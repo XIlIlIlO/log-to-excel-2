@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>대용량 백테스트 도구 (Pro)</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.min.js"></script>
+    <style>
+        body {
+            font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            justify_content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        
+        .main-wrapper {
+            display: flex;
+            gap: 30px;
+            flex-wrap: wrap;
+            justify_content: center;
+            width: 100%;
+            max-width: 1000px;
+        }
+
+        .container {
+            background: white;
+            padding: 2.5rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.08);
+            width: 400px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.2s;
+        }
+        
+        .container:hover { transform: translateY(-5px); }
+
+        h2 { margin-bottom: 1.5rem; color: #333; font-weight: 700; font-size: 1.5rem; }
+        .badge { 
+            display: inline-block; padding: 4px 12px; border-radius: 20px; 
+            font-size: 0.8rem; margin-bottom: 10px; color: white; font-weight: bold;
+        }
+        .badge-blue { background-color: #007bff; }
+        .badge-green { background-color: #28a745; }
+
+        .form-group { margin-bottom: 1.2rem; text-align: left; }
+        label { display: block; margin-bottom: 0.5rem; font-weight: 600; color: #555; }
+        
+        input[type="number"], input[type="file"] {
+            width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px;
+            box-sizing: border-box; font-family: 'Malgun Gothic', sans-serif; background-color: #fcfcfc;
+        }
+
+        button {
+            width: 100%; padding: 14px; color: white; border: none; border-radius: 8px;
+            font-size: 1.1rem; font-weight: bold; cursor: pointer; transition: background 0.3s;
+            font-family: 'Malgun Gothic', sans-serif; margin-top: auto;
+        }
+        
+        .btn-blue { background-color: #007bff; }
+        .btn-blue:hover { background-color: #0056b3; }
+        .btn-green { background-color: #28a745; }
+        .btn-green:hover { background-color: #218838; }
+
+        .status-msg { margin-top: 1rem; font-size: 0.9rem; color: #666; min-height: 20px; }
+        .success { color: #28a745 !important; font-weight: bold; }
+        .error { color: #dc3545 !important; font-weight: bold; }
+
+        /* 프로그레스 바 스타일 */
+        #progressContainer {
+            width: 100%;
+            background-color: #e0e0e0;
+            border-radius: 8px;
+            margin-top: 15px;
+            display: none;
+            overflow: hidden;
+        }
+        #progressBar {
+            width: 0%;
+            height: 20px;
+            background-color: #007bff;
+            text-align: center;
+            line-height: 20px;
+            color: white;
+            font-size: 12px;
+            transition: width 0.1s;
+        }
+    </style>
+</head>
+<body>
+
+<div class="main-wrapper">
+    <div class="container">
+        <div><span class="badge badge-blue">기능 1</span></div>
+        <h2>📄 로그 → 엑셀 (대용량)</h2>
+        
+        <div class="form-group">
+            <label for="lossValue">예상 손절 금액 (User Loss Value)</label>
+            <input type="number" id="lossValue" value="834">
+        </div>
+
+        <div class="form-group">
+            <label for="logFile">.log 파일 선택 (대용량 가능)</label>
+            <input type="file" id="logFile" accept=".log,.txt">
+        </div>
+
+        <button class="btn-blue" onclick="processLogStream()">변환 및 다운로드</button>
+        
+        <div id="progressContainer">
+            <div id="progressBar">0%</div>
+        </div>
+        
+        <div id="statusLog" class="status-msg">파일을 선택해주세요.</div>
+    </div>
+
+    <div class="container">
+        <div><span class="badge badge-green">기능 2</span></div>
+        <h2>📑 엑셀 통계 병합</h2>
+        
+        <div class="form-group">
+            <label for="excelFiles">.xlsx 파일들 선택 (다중 선택)</label>
+            <input type="file" id="excelFiles" accept=".xlsx" multiple>
+        </div>
+
+        <button class="btn-green" onclick="mergeExcels()">병합 및 다운로드</button>
+        <div id="statusMerge" class="status-msg">파일들을 선택해주세요.</div>
+    </div>
+</div>
+
+<script>
+    // --- 유틸리티 함수 ---
+    function cleanNumber(valueStr) {
+        if (!valueStr) return 0;
+        if (typeof valueStr === 'number') return valueStr;
+        const cleanStr = String(valueStr).replace(/[^\d.-]/g, '');
+        const num = parseFloat(cleanStr);
+        return isNaN(num) ? 0 : num;
+    }
+
+    function calculateWinRate(winCount, lossCount) {
+        if (winCount === 0) return "-";
+        const total = winCount + lossCount;
+        if (total === 0) return "-";
+        return ((winCount / total) * 100).toFixed(3) + "%";
+    }
+
+    // 날짜 포맷: YYYY-MM-DD HH (시 단위까지만)
+    function formatDate(val) {
+        if (!val) return "";
+        const str = String(val).trim();
+        const match = str.match(/^(\d{4}-\d{2}-\d{2}\s\d{2})/);
+        if (match) return match[1]; 
+        return str;
+    }
+
+    // 엑셀 스타일 적용
+    function applyExcelStyle(ws, headerRowIndex1, headerRowIndex2) {
+        ws['!cols'] = [
+            {wch: 22}, {wch: 18}, {wch: 18},
+            {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}, {wch: 17}
+        ];
+
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        for (let R = range.s.r; R <= range.e.r; ++R) {
+            for (let C = range.s.c; C <= range.e.c; ++C) {
+                const cellAddress = XLSX.utils.encode_cell({r: R, c: C});
+                if (!ws[cellAddress]) continue;
+
+                let style = {
+                    font: { name: "맑은 고딕", sz: 11 },
+                    alignment: { vertical: "center" },
+                    border: {
+                        top: { style: "thin", color: { rgb: "D3D3D3" } },
+                        bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+                        left: { style: "thin", color: { rgb: "D3D3D3" } },
+                        right: { style: "thin", color: { rgb: "D3D3D3" } }
+                    }
+                };
+
+                if (R === headerRowIndex1 || R === headerRowIndex2) {
+                    style.alignment.horizontal = "center";
+                    style.font.bold = true;
+                    style.fill = { fgColor: { rgb: "F2F2F2" } };
+                } else {
+                    if (C === 0) {
+                        if (R === headerRowIndex1 + 1) style.alignment.horizontal = "center";
+                        else style.alignment.horizontal = "left";
+                    } else if (C === 1 || C === 2) {
+                        style.alignment.horizontal = "center";
+                    } else {
+                        style.alignment.horizontal = "right";
+                    }
+                }
+                ws[cellAddress].s = style;
+            }
+        }
+    }
+
+    // ==========================================
+    // 기능 1: 대용량 로그 변환 (Chunking 적용)
+    // ==========================================
+    function processLogStream() {
+        const fileInput = document.getElementById('logFile');
+        const lossInput = document.getElementById('lossValue');
+        const statusDiv = document.getElementById('statusLog');
+        const progressContainer = document.getElementById('progressContainer');
+        const progressBar = document.getElementById('progressBar');
+        
+        if (!fileInput.files.length) {
+            statusDiv.innerHTML = "<span class='error'>파일을 선택해주세요.</span>";
+            return;
+        }
+
+        const userLossValue = parseFloat(lossInput.value) || 0;
+        const file = fileInput.files[0];
+        
+        // 초기화
+        let currentRecord = {};
+        let currentType = null;
+        let currentBatchGroups = [];
+        let lastCompleteGroups = [];
+        let lastCompleteTotal = null;
+
+        const CHUNK_SIZE = 10 * 1024 * 1024; // 10MB 단위로 읽기
+        let offset = 0;
+        let leftover = ""; // 청크 경계에 걸린 불완전한 문장 저장용
+
+        statusDiv.innerText = "처리 준비 중...";
+        progressContainer.style.display = 'block';
+        progressBar.style.width = '0%';
+        progressBar.innerText = '0%';
+
+        // 레코드 처리 로직
+        const processRecord = (rec) => {
+            const lossCount = rec.raw_loss_count || 0;
+            const winCount = rec.raw_win_count || 0;
+            const profit = rec.raw_profit || 0;
+            const fee = rec.raw_fee || 0;
+            
+            const calculatedLoss = userLossValue * lossCount;
+            const realizedPnl = profit - calculatedLoss - fee;
+            const unrealizedPnl = (rec.last_equity || 0) - (rec.last_balance || 0);
+            const netProfit = realizedPnl + unrealizedPnl;
+            
+            rec.calc_loss_amount = calculatedLoss;
+            rec.calc_realized_pnl = realizedPnl;
+            rec.calc_unrealized_pnl = unrealizedPnl;
+            rec.calc_net_profit = netProfit;
+            rec.calc_win_rate = calculateWinRate(winCount, lossCount);
+        };
+
+        const parseLine = (line) => {
+            line = line.trim();
+            const isTotalHeader = line.includes("[Backtest Report]") && line.includes("백테스팅 합산 결과");
+            const isGroupHeader = line.includes("[Backtest Report]") && !line.includes("백테스팅 합산 결과");
+
+            if (isTotalHeader || isGroupHeader) {
+                if (Object.keys(currentRecord).length > 0) {
+                    processRecord(currentRecord);
+                    if (currentType === 'group') currentBatchGroups.push(currentRecord);
+                    else if (currentType === 'total') {
+                        lastCompleteGroups = [...currentBatchGroups];
+                        lastCompleteTotal = currentRecord;
+                        currentBatchGroups = [];
+                    }
+                }
+                currentRecord = {};
+                currentType = isTotalHeader ? 'total' : 'group';
+                return;
+            }
+
+            if (line.includes("- Group Name")) currentRecord.GroupName = line.split(":", 2)[1].trim();
+            else if (line.includes("- 전체 그룹 수")) currentRecord.TotalGroups = cleanNumber(line.split(":")[1]);
+            // 날짜 포맷팅 적용
+            else if (line.includes("- 시작일")) currentRecord.StartDate = formatDate(line.split(":", 2)[1].trim());
+            else if (line.includes("- 종료일")) currentRecord.EndDate = formatDate(line.split(":", 2)[1].trim());
+            
+            else if (line.includes("- Last Balance")) currentRecord.last_balance = cleanNumber(line.split(":")[1]);
+            else if (line.includes("- Last Equity")) currentRecord.last_equity = cleanNumber(line.split(":")[1]);
+            else if (line.includes("- 총 익절 회수")) currentRecord.raw_win_count = cleanNumber(line.split(":")[1]);
+            else if (line.includes("- 총 손절 회수")) currentRecord.raw_loss_count = cleanNumber(line.split(":")[1]);
+            else if (line.includes("- 익절금액") || line.includes("- 익절 금액")) currentRecord.raw_profit = cleanNumber(line.split(":")[1]);
+            else if (line.includes("- Total 수수료")) currentRecord.raw_fee = cleanNumber(line.split(":")[1]);
+        }
+
+        // 청크 읽기 함수 (재귀 호출)
+        const readNextChunk = () => {
+            const reader = new FileReader();
+            const slice = file.slice(offset, offset + CHUNK_SIZE);
+
+            reader.onload = function(e) {
+                let text = e.target.result;
+                
+                // 이전 청크의 남은 부분과 합침
+                text = leftover + text;
+                
+                // 마지막 줄바꿈 기준으로 분리
+                let lastNewlineIndex = text.lastIndexOf('\n');
+                
+                if (lastNewlineIndex !== -1) {
+                    // 완전한 줄들만 처리
+                    let lines = text.substring(0, lastNewlineIndex).split(/\r?\n/);
+                    leftover = text.substring(lastNewlineIndex + 1); // 나머지는 다음 청크로 넘김
+                    
+                    lines.forEach(line => parseLine(line));
+                } else {
+                    // 줄바꿈이 아예 없으면 전체를 leftover로
+                    leftover = text;
+                }
+
+                offset += CHUNK_SIZE;
+                
+                // 진행률 업데이트
+                const percent = Math.min(100, Math.round((offset / file.size) * 100));
+                progressBar.style.width = percent + '%';
+                progressBar.innerText = percent + '%';
+
+                if (offset < file.size) {
+                    // 다음 청크 읽기
+                    // UI 반응성을 위해 setTimeout 사용 (Call stack clear)
+                    setTimeout(readNextChunk, 0); 
+                } else {
+                    // 파일 읽기 끝
+                    finishProcessing();
+                }
+            };
+
+            reader.onerror = function() {
+                statusDiv.innerHTML = "<span class='error'>파일 읽기 중 오류 발생!</span>";
+            };
+
+            reader.readAsText(slice, "UTF-8");
+        };
+
+        const finishProcessing = () => {
+            // 마지막 남은 leftover 처리
+            if (leftover.trim()) {
+                parseLine(leftover);
+            }
+
+            // 마지막 레코드 저장
+            if (Object.keys(currentRecord).length > 0) {
+                processRecord(currentRecord);
+                if (currentType === 'total') {
+                    lastCompleteTotal = currentRecord;
+                    lastCompleteGroups = [...currentBatchGroups];
+                }
+            }
+
+            if (!lastCompleteTotal) {
+                statusDiv.innerHTML = "<span class='error'>데이터를 찾을 수 없습니다. (형식 확인 필요)</span>";
+                progressContainer.style.display = 'none';
+                return;
+            }
+
+            statusDiv.innerText = "엑셀 생성 중...";
+
+            try {
+                // 엑셀 생성 로직
+                const totalHeaders = ["전체 그룹 수", "시작일", "종료일", "총익절금액", "총손절금액", "총수수료", "총확정손익금", "총미실현손익", "총순이익", "총익절횟수", "총손절횟수", "전체승률"];
+                const totalRow = [
+                    lastCompleteTotal.TotalGroups, lastCompleteTotal.StartDate, lastCompleteTotal.EndDate,
+                    lastCompleteTotal.raw_profit, lastCompleteTotal.calc_loss_amount, lastCompleteTotal.raw_fee,
+                    lastCompleteTotal.calc_realized_pnl, lastCompleteTotal.calc_unrealized_pnl, lastCompleteTotal.calc_net_profit,
+                    lastCompleteTotal.raw_win_count, lastCompleteTotal.raw_loss_count, lastCompleteTotal.calc_win_rate
+                ];
+
+                const groupHeaders = ["Group Name", "시작일", "종료일", "익절금액", "손절금액", "수수료", "확정손익금", "미실현손익", "순이익", "익절횟수", "손절횟수", "승률"];
+                let wsData = [totalHeaders, totalRow, [], [], groupHeaders];
+
+                lastCompleteGroups.forEach(g => {
+                    wsData.push([
+                        g.GroupName, g.StartDate, g.EndDate,
+                        g.raw_profit, g.calc_loss_amount, g.raw_fee,
+                        g.calc_realized_pnl, g.calc_unrealized_pnl, g.calc_net_profit,
+                        g.raw_win_count, g.raw_loss_count, g.calc_win_rate
+                    ]);
+                });
+
+                const ws = XLSX.utils.aoa_to_sheet(wsData);
+                applyExcelStyle(ws, 0, 4);
+
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Total_Result");
+                XLSX.writeFile(wb, "logic_분단위_result.xlsx");
+
+                statusDiv.innerHTML = "<span class='success'>✅ 다운로드 완료!</span>";
+            } catch (err) {
+                console.error(err);
+                statusDiv.innerHTML = "<span class='error'>엑셀 생성 오류: " + err.message + "</span>";
+            }
+        };
+
+        // 시작
+        readNextChunk();
+    }
+
+    // ==========================================
+    // 기능 2: 엑셀 병합 (기존 로직 유지 + 시 단위 포맷)
+    // ==========================================
+    async function mergeExcels() {
+        const fileInput = document.getElementById('excelFiles');
+        const statusDiv = document.getElementById('statusMerge');
+
+        if (!fileInput.files.length) {
+            statusDiv.innerHTML = "<span class='error'>파일을 선택해주세요.</span>";
+            return;
+        }
+
+        statusDiv.innerText = "병합 처리 중...";
+
+        let totalStats = {
+            groupCount: 0, profit: 0, loss: 0, fee: 0, 
+            realized: 0, unrealized: 0, netProfit: 0,
+            winCount: 0, lossCount: 0
+        };
+        let startDate = null;
+        let endDate = null;
+        let allGroups = [];
+
+        const readExcel = (file) => {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, {type: 'array'});
+                        resolve(workbook);
+                    } catch (err) { reject(err); }
+                };
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(file);
+            });
+        };
+
+        try {
+            for (let i = 0; i < fileInput.files.length; i++) {
+                const wb = await readExcel(fileInput.files[i]);
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const jsonData = XLSX.utils.sheet_to_json(ws, {header: 1, raw: false});
+
+                if (!jsonData || jsonData.length < 2) continue;
+
+                const headerRow = jsonData[0];
+                const dataRow = jsonData[1];
+                const getIdx = (name) => headerRow.findIndex(h => h && h.toString().includes(name));
+
+                // 병합 시 날짜 포맷 적용 (시 단위)
+                if (!startDate) startDate = formatDate(dataRow[getIdx("시작일")]);
+                if (!endDate) endDate = formatDate(dataRow[getIdx("종료일")]);
+
+                totalStats.groupCount += cleanNumber(dataRow[getIdx("전체 그룹 수")]);
+                totalStats.profit += cleanNumber(dataRow[getIdx("총익절금액")]);
+                totalStats.loss += cleanNumber(dataRow[getIdx("총손절금액")]);
+                totalStats.fee += cleanNumber(dataRow[getIdx("총수수료")]);
+                
+                let realizedIdx = getIdx("총확정손익금");
+                if (realizedIdx === -1) realizedIdx = getIdx("총수익금"); 
+                totalStats.realized += cleanNumber(dataRow[realizedIdx]);
+
+                totalStats.unrealized += cleanNumber(dataRow[getIdx("총미실현손익")]);
+                
+                let netIdx = getIdx("총순이익");
+                if (netIdx !== -1) {
+                    totalStats.netProfit += cleanNumber(dataRow[netIdx]);
+                } else {
+                    const r = cleanNumber(dataRow[realizedIdx]);
+                    const u = cleanNumber(dataRow[getIdx("총미실현손익")]);
+                    totalStats.netProfit += (r + u);
+                }
+
+                let winIdx = getIdx("총익절횟수");
+                if (winIdx === -1) winIdx = getIdx("총익절회수");
+                totalStats.winCount += cleanNumber(dataRow[winIdx]);
+
+                let lossIdx = getIdx("총손절횟수");
+                if (lossIdx === -1) lossIdx = getIdx("총손절회수");
+                totalStats.lossCount += cleanNumber(dataRow[lossIdx]);
+
+                let splitIdx = -1;
+                for(let r=0; r<jsonData.length; r++) {
+                    if (jsonData[r][0] && jsonData[r][0].toString().includes("Group Name")) {
+                        splitIdx = r;
+                        break;
+                    }
+                }
+                
+                if (splitIdx !== -1) {
+                    const groupHeader = jsonData[splitIdx];
+                    const gStartIdx = groupHeader.findIndex(h => h && h.includes("시작일"));
+                    const gEndIdx = groupHeader.findIndex(h => h && h.includes("종료일"));
+
+                    for (let r = splitIdx + 1; r < jsonData.length; r++) {
+                        let row = jsonData[r];
+                        if (row && row.length > 0) {
+                            if (gStartIdx !== -1 && row[gStartIdx]) row[gStartIdx] = formatDate(row[gStartIdx]);
+                            if (gEndIdx !== -1 && row[gEndIdx]) row[gEndIdx] = formatDate(row[gEndIdx]);
+                            allGroups.push(row);
+                        }
+                    }
+                }
+            }
+
+            allGroups.sort((a, b) => (a[0] || "").toString().localeCompare((b[0] || "").toString()));
+            
+            const totalWinRate = calculateWinRate(totalStats.winCount, totalStats.lossCount);
+
+            const finalHeaders = ["전체 그룹 수", "시작일", "종료일", "총익절금액", "총손절금액", "총수수료", "총확정손익금", "총미실현손익", "총순이익", "총익절횟수", "총손절횟수", "전체승률"];
+            const finalTotalRow = [
+                totalStats.groupCount, startDate, endDate,
+                totalStats.profit, totalStats.loss, totalStats.fee,
+                totalStats.realized, totalStats.unrealized, totalStats.netProfit,
+                totalStats.winCount, totalStats.lossCount, totalWinRate
+            ];
+
+            const groupHeaders = ["Group Name", "시작일", "종료일", "익절금액", "손절금액", "수수료", "확정손익금", "미실현손익", "순이익", "익절횟수", "손절횟수", "승률"];
+            
+            let wsData = [finalHeaders, finalTotalRow, [], [], groupHeaders];
+            allGroups.forEach(row => wsData.push(row));
+
+            const newWs = XLSX.utils.aoa_to_sheet(wsData);
+            applyExcelStyle(newWs, 0, 4);
+
+            const newWb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(newWb, newWs, "Total_Result");
+            XLSX.writeFile(newWb, "통계_병합_결과.xlsx");
+
+            statusDiv.innerHTML = "<span class='success'>✅ 병합 완료!</span>";
+
+        } catch (err) {
+            console.error(err);
+            statusDiv.innerHTML = "<span class='error'>오류: " + err.message + "</span>";
+        }
+    }
+</script>
+
+</body>
+</html>
